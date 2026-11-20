@@ -31,6 +31,7 @@
 #include "rng_cuda.h"
 #include "seedvr_cuda_kernels.h"
 #include "seedvr_metadata.h"
+#include "seedvr_model_files.h"
 #include "seedvr_tiling.h"
 #include <onnxruntime_run_options_config_keys.h>
 
@@ -279,11 +280,12 @@ public:
 #endif
         if (config_.vae_workspace_mib < 0 || config_.vae_tuning_candidates < 1)
             throw std::invalid_argument("Invalid SeedVR VAE workspace/tuning options");
-        if (config_.transformer_precision != "fp16" && config_.transformer_precision != "bf16" && config_.transformer_precision != "fp8_wo" &&
+        if (config_.transformer_precision != "fp16" && config_.transformer_precision != "bf16" &&
+            config_.transformer_precision != "fp8" && config_.transformer_precision != "fp8_wo" &&
             config_.transformer_precision != "nvfp4")
             throw std::invalid_argument("Invalid transformer precision");
         if (video && config_.transformer_precision == "fp8_wo")
-            throw std::invalid_argument("Video DiT supports BF16, FP16, or NVFP4");
+            throw std::invalid_argument("Video DiT supports BF16, FP16, FP8, or NVFP4");
         ValidateVaeTiling(config_.vae_encoder_tile_size, config_.vae_encoder_overlap);
         ValidateVaeTiling(config_.vae_decoder_tile_size, config_.vae_decoder_overlap);
         padded_height = DivRoundUp(shape.target_height, 16) * 16;
@@ -307,24 +309,18 @@ public:
                             : latent_width;
         spatial_size = latent_frames * latent_height * latent_width;
         noise_count = kLatentChannels * spatial_size;
-        const bool version_7b = !video && fs::is_regular_file(
-            config_.model_dir / ("seedvr2_7b_" + config_.transformer_precision + "_dit.onnx"));
-        if (version_7b && config_.transformer_precision != "fp16" && config_.transformer_precision != "bf16")
-            throw std::invalid_argument("SeedVR2 7B currently supports FP16 or BF16.");
-        const std::string variant = version_7b ? "7b" : "3b";
+        const auto model_files = ResolveModelFiles(config_.model_dir, config_.transformer_precision, video);
+        const bool version_7b = model_files.version_7b;
+        if (version_7b && config_.transformer_precision != "fp16" && config_.transformer_precision != "bf16" &&
+            config_.transformer_precision != "fp8")
+            throw std::invalid_argument("SeedVR2 7B currently supports FP16, BF16, or FP8.");
         const auto normal_profile = ProfileMetadata(padded_height, padded_width, false, latent_frames);
         const auto shifted_profile = ProfileMetadata(padded_height, padded_width, true, latent_frames);
-        const fs::path context_path = config_.model_dir / ("seedvr2_" + variant + "_fp16_positive_context.bin");
+        const fs::path context_path = model_files.context;
         const std::vector<Fp16> context_values = LoadContext(context_path);
         const fs::path encoder_path =
             config_.model_dir / (video ? "seedvr2_video_vae_encoder.onnx" : "seedvr2_ema_vae_encoder.onnx");
-        const fs::path dit_path =
-            config_.model_dir /
-            (video
-                 ? (config_.transformer_precision == "nvfp4"
-                        ? "seedvr2_video_nvfp4_dit.onnx"
-                        : "seedvr2_video_dit.onnx")
-                 : "seedvr2_" + variant + "_" + config_.transformer_precision + "_dit.onnx");
+        const fs::path dit_path = model_files.dit;
         const fs::path decoder_path =
             config_.model_dir / (video ? "seedvr2_video_vae_decoder.onnx" : "seedvr2_ema_vae_decoder.onnx");
         const std::string encoder_label =

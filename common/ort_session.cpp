@@ -528,7 +528,7 @@ void AppendTensorRTRTXEP(Ort::Env& env, Ort::SessionOptions& options, const std:
         if (cache_dir.empty()) throw std::invalid_argument("Persistent JIT cache directory must not be empty");
         const auto cache_path = fs::absolute(fs::path(cache_dir) / cache::Namespace(profile) / "runtime.cache").
             string();
-        ep_options.Add("nv_runtime_cache_file", cache_path.c_str());
+        ep_options.Add("nv_runtime_cache_path", cache_path.c_str());
     }
     else
     {

@@ -73,7 +73,7 @@ CliConfig ParseArgs(int argc, char* argv[])
     parser.add_argument("--transformer-precision")
         .default_value(config.transformer_precision)
         .nargs(1)
-        .metavar("bf16|fp16|fp8_wo|nvfp4")
+        .metavar("bf16|fp16|fp8|fp8_wo|nvfp4")
         .help("DiT precision; VAE and boundary tensors remain FP16.");
     parser.add_argument("--ep-cache").default_value(config.ep_cache_dir.string()).nargs(1).metavar("DIR");
     parser.add_argument("--ep-context-dir").default_value(config.ep_context_dir.string()).nargs(1).metavar("DIR");

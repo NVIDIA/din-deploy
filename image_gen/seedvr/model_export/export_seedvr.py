@@ -1140,7 +1140,8 @@ def main() -> None:
     # Preserve the Hugging Face snapshot symlink suffix for ComfyUI's
     # safetensors loader; .resolve() would yield an extensionless blob path.
     model_path = model_path.expanduser().absolute()
-    default_output = (f"models/SeedVR2-{variant.upper()}-video-onnx/seedvr2_video_dit.onnx" if video else
+    video_dit_name = f"seedvr2_7b_{args.dit_dtype}_dit.onnx" if variant == "7b" else "seedvr2_video_dit.onnx"
+    default_output = (f"models/SeedVR2-{variant.upper()}-video-onnx/{video_dit_name}" if video else
                       f"models/SeedVR2-{variant.upper()}-onnx/seedvr2_{variant}_{args.dit_dtype}_dit.onnx")
     output_path = (args.output or Path(default_output)).expanduser().absolute()
     artifacts_dir = args.artifacts_dir.expanduser().absolute()
@@ -1156,7 +1157,7 @@ def main() -> None:
         .absolute()
     )
     if args.video_frames > 1:
-        output_path = output_path.with_name("seedvr2_video_dit.onnx")
+        output_path = output_path.with_name(video_dit_name)
         vae_encoder_output = vae_encoder_output.with_name("seedvr2_video_vae_encoder.onnx")
         vae_decoder_output = vae_decoder_output.with_name("seedvr2_video_vae_decoder.onnx")
         output_path.parent.mkdir(parents=True, exist_ok=True)

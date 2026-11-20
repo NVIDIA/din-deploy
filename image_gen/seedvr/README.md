@@ -74,6 +74,15 @@ capture example; the exported graphs support dynamic windows of 5, 9, ..., 33
 frames. Use a separate video output directory if specifying `--output`, and keep
 each ONNX file with its adjacent external-data files.
 
+For 7B video, the DiT filename includes the variant and precision, for example
+`seedvr2_7b_bf16_dit.onnx`; the context is
+`seedvr2_7b_fp16_positive_context.bin`. The VAE filenames remain
+`seedvr2_video_vae_encoder.onnx` and `seedvr2_video_vae_decoder.onnx`.
+The CLI selects 7B conditioning and the 30-pair rotary metadata for video as
+well as images. Older `seedvr2_video_dit.onnx` or `seedvr2_video_fp8_dit.onnx`
+exports are also supported when the model directory contains only the 7B context.
+Keep image and video bundles in separate directories.
+
 ### Check numerical correctness
 
 Use `verify_seedvr.py` to compare the exported BF16-DiT/FP16-VAE ONNX/RTX pipeline with the
@@ -150,20 +159,20 @@ Changing the execution window requires a new pipeline instance and forces recomp
 
 ### Runtime options
 
-| Option                                              | Behavior                                                                                                                                        |
-|-----------------------------------------------------|-------------------------------------------------------------------------------------------------------------------------------------------------|
-| `--scale FLOAT`                                     | Output scaling factor; default `2`                                                                                                              |
-| `--seed N`                                          | Starting-noise seed; default `0`                                                                                                                |
-| `--rng cpu-std\|cuda-philox\|cpu-philox`            | Noise generator; default `cpu-std`                                                                                                              |
-| `--transformer-precision bf16\|fp16\|fp8_wo\|nvfp4` | DiT selection; default `bf16`; video supports `bf16`, `fp16` and `nvfp4`; `fp8_wo` is image-only                                                |
-| `--video-frames N`                                  | Fix a video window at load time; default five; accepts `5,9,...,33`                                                                             |
-| `--shape-mode dynamic\|static`                      | Default `dynamic`: reuse ranged EP contexts; `static`: rebuild exact VAE/DiT contexts at pipeline construction. Both reuse persistent JIT cache |
-| `--precompile-only`                                 | Prepare video contexts without inference; dynamic contexts persist, static contexts are removed on exit                                         |
-| `--ws 50%`                                          | DiT weight-streaming budget; default `off`                                                                                                      |
-| `--color-correction lab\|none`                      | Default `lab`: retain generated detail while correcting low-frequency color and matching CIELAB histograms                                      |
-| `--latent-noise-scale FLOAT`                        | Conditioning-latent noise in `[0,1]`; default `0`                                                                                               |
-| `--ep-cache PATH`                                   | TensorRT RTX runtime-cache directory                                                                                                            |
-| `--ep-context-dir PATH`                             | Compiled-context directory                                                                                                                      |
+| Option                                                   | Behavior                                                                                                                                        |
+|----------------------------------------------------------|-------------------------------------------------------------------------------------------------------------------------------------------------|
+| `--scale FLOAT`                                          | Output scaling factor; default `2`                                                                                                              |
+| `--seed N`                                               | Starting-noise seed; default `0`                                                                                                                |
+| `--rng cpu-std\|cuda-philox\|cpu-philox`                 | Noise generator; default `cpu-std`                                                                                                              |
+| `--transformer-precision bf16\|fp16\|fp8\|fp8_wo\|nvfp4` | DiT selection; default `bf16`; 7B video supports `bf16`, `fp16` and calibrated `fp8`; `fp8_wo` is image-only                                    |
+| `--video-frames N`                                       | Fix a video window at load time; default five; accepts `5,9,...,33`                                                                             |
+| `--shape-mode dynamic\|static`                           | Default `dynamic`: reuse ranged EP contexts; `static`: rebuild exact VAE/DiT contexts at pipeline construction. Both reuse persistent JIT cache |
+| `--precompile-only`                                      | Prepare video contexts without inference; dynamic contexts persist, static contexts are removed on exit                                         |
+| `--ws 50%`                                               | DiT weight-streaming budget; default `off`                                                                                                      |
+| `--color-correction lab\|none`                           | Default `lab`: retain generated detail while correcting low-frequency color and matching CIELAB histograms                                      |
+| `--latent-noise-scale FLOAT`                             | Conditioning-latent noise in `[0,1]`; default `0`                                                                                               |
+| `--ep-cache PATH`                                        | TensorRT RTX runtime-cache directory                                                                                                            |
+| `--ep-context-dir PATH`                                  | Compiled-context directory                                                                                                                      |
 
 Weight streaming applies to the DiT. Dynamic cached contexts are specific to the model,
 precision, image/video export, profile and provider options. Each ONNX VAE encoder,
