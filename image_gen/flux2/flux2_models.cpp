@@ -31,20 +31,29 @@ void ConfigureFlux2Models(Flux2Config& config, const std::filesystem::path& mode
     std::string prefix;
     switch (config.processing)
     {
-    case Flux2ProcessingBackend::Dx: prefix = "dx"; break;
-    case Flux2ProcessingBackend::DxCig: prefix = "dx_cig"; break;
-    case Flux2ProcessingBackend::Vk: prefix = "vk"; break;
-    case Flux2ProcessingBackend::VkCig: prefix = "vk_cig"; break;
+    case Flux2ProcessingBackend::Dx: prefix = "dx";
+        break;
+    case Flux2ProcessingBackend::DxCig: prefix = "dx_cig";
+        break;
+    case Flux2ProcessingBackend::Vk: prefix = "vk";
+        break;
+    case Flux2ProcessingBackend::VkCig: prefix = "vk_cig";
+        break;
     default: break;
     }
     if (!prefix.empty()) prefix += '_';
-    const std::string encoder = config.text_encoder.variant == Flux2TextEncoder::Qwen3_4B
-                                    ? "text_encoder" : "text_encoder_translator";
+    const std::string encoder = config.text_encoder.variant == Flux2TextEncoder::Qwen3_4BFp8Cudnn
+                                    ? "text_encoder_fp8_cudnn"
+                                    : config.text_encoder.variant == Flux2TextEncoder::Qwen3_4B
+                                    ? "text_encoder"
+                                    : "text_encoder_translator";
     const std::string transformer = "transformer_" + config.transformer.precision;
     const std::string decoder = config.vae.small_decoder ? "vae_decoder_small" : "vae_decoder";
-    for (Flux2ModelConfig* model : {static_cast<Flux2ModelConfig*>(&config.text_encoder),
-                                   static_cast<Flux2ModelConfig*>(&config.transformer),
-                                   static_cast<Flux2ModelConfig*>(&config.vae)})
+    for (Flux2ModelConfig* model : {
+             static_cast<Flux2ModelConfig*>(&config.text_encoder),
+             static_cast<Flux2ModelConfig*>(&config.transformer),
+             static_cast<Flux2ModelConfig*>(&config.vae)
+         })
     {
         model->ep_cache_dir = std::filesystem::weakly_canonical(cache_root);
         model->ep_context_dir = std::filesystem::weakly_canonical(context_root);
@@ -55,6 +64,13 @@ void ConfigureFlux2Models(Flux2Config& config, const std::filesystem::path& mode
     config.vae.cache_subpath = prefix + decoder;
     if (root.empty()) return; // The studio can start before a model root is selected.
     config.text_encoder.model_path = root / encoder / "model.onnx";
+    if (config.text_encoder.variant == Flux2TextEncoder::Qwen3_4BFp8Cudnn)
+    {
+        const auto index = root / encoder / "model.safetensors.index.json";
+        config.text_encoder.model_path = std::filesystem::is_regular_file(index)
+                                             ? index
+                                             : root / encoder / "model.safetensors";
+    }
     config.text_encoder.tokenizer_dir = root / "tokenizer";
     config.transformer.model_path = root / transformer / "model.onnx";
     config.vae.model_path = root / decoder / "model.onnx";
@@ -62,7 +78,8 @@ void ConfigureFlux2Models(Flux2Config& config, const std::filesystem::path& mode
 }
 
 std::unique_ptr<Ort::IoBinding> BindFlux2Model(Ort::Session& session,
-    std::initializer_list<Flux2TensorBinding> inputs, std::initializer_list<Flux2TensorBinding> outputs)
+                                               std::initializer_list<Flux2TensorBinding> inputs,
+                                               std::initializer_list<Flux2TensorBinding> outputs)
 {
     auto binding = std::make_unique<Ort::IoBinding>(session);
     Ort::AllocatorWithDefaultOptions allocator;
@@ -75,8 +92,9 @@ std::unique_ptr<Ort::IoBinding> BindFlux2Model(Ort::Session& session,
             size_t index = 0;
             for (; index < count; ++index)
             {
-                const auto name = input ? session.GetInputNameAllocated(index, allocator)
-                                        : session.GetOutputNameAllocated(index, allocator);
+                const auto name = input
+                                      ? session.GetInputNameAllocated(index, allocator)
+                                      : session.GetOutputNameAllocated(index, allocator);
                 if (std::string(name.get()) == tensor.name) break;
             }
             if (index == count) throw std::runtime_error(std::string("Missing tensor: ") + tensor.name);

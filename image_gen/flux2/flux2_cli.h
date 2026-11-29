@@ -33,7 +33,8 @@ enum class Flux2ExecutionProvider
 enum class Flux2TextEncoder
 {
     Qwen3_4B,
-    Qwen3_06BTranslator
+    Qwen3_06BTranslator,
+    Qwen3_4BFp8Cudnn
 };
 
 inline void ValidateFlux2Rng(din::common::Rng rng, Flux2ProcessingBackend processing)

@@ -32,6 +32,9 @@
 #include "flux2_telemetry.h"
 #include "ort_session.h"
 #include "utils.h"
+#if defined(DIN_FLUX2_QWEN3_FP8)
+#include "experimental/flux2_qwen3.h"
+#endif
 #include <onnxruntime_cxx_api.h>
 #include <onnxruntime_run_options_config_keys.h>
 
@@ -333,10 +336,9 @@ private:
 
 struct FluxPipeline
 {
-    Ort::Session& text_encoder_session;
+    std::function<void(Ort::RunOptions &)> encode;
     Ort::Session& transformer_session;
     Ort::Session& vae_decoder_session;
-    Ort::IoBinding& text_encoder_io;
     Ort::IoBinding& transformer_io;
     Ort::IoBinding& vae_decoder_io;
     EulerStage& euler;
@@ -363,6 +365,9 @@ struct CudaPipelineState
     std::optional<Ort::SyncStream> compute_stream;
 
     std::unique_ptr<din::common::OrtRunner> text_encoder_runner;
+#if defined(DIN_FLUX2_QWEN3_FP8)
+    std::unique_ptr<Flux2NativeQwen3> native_encoder;
+#endif
     std::unique_ptr<din::common::OrtRunner> transformer_runner;
     std::unique_ptr<din::common::OrtRunner> vae_decoder_runner;
 
@@ -414,7 +419,7 @@ void run_pipeline(FluxPipeline& pipeline, const std::vector<float>& time_schedul
     {
         telemetry.Begin("encode", &Flux2Timings::encode_ms);
         nvtx3::scoped_range nvtx("text_encoder");
-        pipeline.text_encoder_session.Run(run_options, pipeline.text_encoder_io);
+        pipeline.encode(run_options);
     }
 
     telemetry.Begin("denoise", &Flux2Timings::denoise_ms);
@@ -626,6 +631,32 @@ static void update_cuda_models(CudaPipelineState& state, const Flux2Config& conf
     const char* provider = config.provider == Flux2ExecutionProvider::Cpu ? "cpu" : "trt-rtx";
     Ort::SyncStream* stream = state.compute_stream ? &*state.compute_stream : nullptr;
     if (state.loaded.text_encoder != config.text_encoder) state.prompt_embeds_valid = false;
+#if defined(DIN_FLUX2_QWEN3_FP8)
+    if (config.text_encoder.variant == Flux2TextEncoder::Qwen3_4BFp8Cudnn)
+    {
+        if (!state.native_encoder || state.loaded.text_encoder != config.text_encoder)
+        {
+            state.text_encoder_io.reset();
+            state.text_encoder_runner.reset();
+            state.native_encoder.reset();
+            state.loaded.text_encoder.reset();
+            try
+            {
+                state.native_encoder = std::make_unique<Flux2NativeQwen3>(config.text_encoder.model_path);
+                upload_cuda_prompt(state, config);
+                state.loaded.text_encoder = config.text_encoder;
+            }
+            catch (const std::exception& e)
+            {
+                state.native_encoder.reset();
+                throw Flux2StageLoadError(std::string("Failed to load experimental Qwen3 FP8: ") + e.what());
+            }
+        }
+    }
+    else
+    {
+        state.native_encoder.reset();
+#endif
     ReloadFlux2Stage("text encoder", config.text_encoder, state.loaded.text_encoder,
         state.text_encoder_runner, state.text_encoder_io, state.env, provider, stream, state.model_profile,
         [&](Ort::Session& session)
@@ -634,6 +665,9 @@ static void update_cuda_models(CudaPipelineState& state, const Flux2Config& conf
             upload_cuda_prompt(state, config);
             return binding;
         });
+#if defined(DIN_FLUX2_QWEN3_FP8)
+    }
+#endif
     auto transformer_profile = Flux2TransformerProfile(state.model_profile);
     if (!config.transformer.initial_weight_streaming_budget.empty())
         transformer_profile.extra_ep_options.emplace_back("nv_weight_streaming_budget",
@@ -671,10 +705,22 @@ Flux2Image run_initialized_pipeline(CudaPipelineState& state, unsigned int seed,
                                  if (compute_stream_ptr)
                                      signal_and_wait_on_host(*compute_stream_ptr);
                              });
-    FluxPipeline pipeline{state.text_encoder_runner->session,
-                          state.transformer_runner->session,
+    FluxPipeline pipeline{
+        [&](Ort::RunOptions& options)
+        {
+#if defined(DIN_FLUX2_QWEN3_FP8)
+            if (state.native_encoder)
+            {
+                state.native_encoder->Encode(state.token->HostData(), state.attention_mask->HostData(),
+                                             state.text_encoder_embeds->BindingValue().GetTensorMutableData<float>(),
+                                             reinterpret_cast<cudaStream_t>(compute_stream_ptr->GetHandle()));
+                return;
+            }
+#endif
+            state.text_encoder_runner->session.Run(options, *state.text_encoder_io);
+        },
+        state.transformer_runner->session,
                           state.vae_decoder_runner->session,
-                          *state.text_encoder_io,
                           *state.transformer_io,
                           *state.vae_decoder_io,
                           state.euler,
@@ -808,6 +854,9 @@ public:
 
     const void* TextEncoderSessionIdentity() const override
     {
+#if defined(DIN_FLUX2_QWEN3_FP8)
+        if (state_ && state_->native_encoder) return state_->native_encoder.get();
+#endif
         return state_ && state_->text_encoder_runner ? static_cast<OrtSession*>(state_->text_encoder_runner->session) : nullptr;
     }
 

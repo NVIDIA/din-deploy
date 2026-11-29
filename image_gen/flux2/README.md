@@ -93,6 +93,55 @@ Attention node (one head with 384 channels) during engine compilation on the
 tested Windows ARM64 system. The opset-24 export passes ONNX validation, but
 generation with this decoder remains blocked by that backend limitation.
 
+## Experimental native Qwen3 FP8 encoder
+
+The encoder implementation, CUDA kernels, checkpoint loading, scale conversion,
+and encoder tests belong to `trt_cudnn_debug/apps/qwen3_fp8`. Flux2 consumes its
+installed C API through `find_package(Qwen3 1 CONFIG REQUIRED)` and
+`Qwen3::encoder`. This repository contains only the Flux2 adapter, UI/CLI controls,
+tokenization, and conversion of BF16 embeddings into the FP32 diffusion buffer.
+
+Build/install the upstream library using that repository's instructions:
+
+```powershell
+cmake --build <qwen-build> --config Release --target qwen3_encoder
+cmake --install <qwen-build> --config Release --prefix <qwen-sdk>
+cmake --preset windows-arm64 -DDIN_FLUX2_EXPERIMENTAL_QWEN3_FP8=ON -DQwen3_DIR=<qwen-sdk>/lib/cmake/Qwen3
+cmake --build --preset windows-arm64-release --target din_flux2_cli din_flux2_ui
+```
+
+Use the preset matching your architecture. `DIN_FLUX2_EXPERIMENTAL_QWEN3_FP8`
+defaults to OFF; normal builds do not require the Qwen3 package. Runtime use
+requires CUDA processing, TensorRT RTX for diffusion, and supported CUDA/cuDNN
+runtime libraries on the loader search path. CMake stages the Qwen3 shared library
+beside the CLI/UI executables on Windows.
+
+Place the original `Qwen/Qwen3-4B-FP8` checkpoint under
+`<model-root>/text_encoder_fp8_cudnn`: either `model.safetensors`, or
+`model.safetensors.index.json` with its referenced shards, plus `config.json`.
+The upstream library loads these directly and handles BF16 or FP32 checkpoint
+descales. No Python preparation or intermediate `.bin` weights are required.
+Existing prepared files may remain alongside the original checkpoint, but are
+not used by this integration. The model root also needs the usual `tokenizer`,
+`transformer_<precision>` and `vae_decoder` folders.
+
+```powershell
+out/build/windows-arm64/bin/Release/din_flux2_cli.exe --model-dir <model-root> --encoder fp8-cudnn --processing cuda --provider trt-rtx --num-images 1
+```
+
+The studio exposes **Qwen3-4B FP8 cuDNN (experimental)**. Weights and plans stay
+loaded across prompts. The adapter accepts `[1,512,7680]` BF16 conditioning and
+converts it on the caller's CUDA stream to FP32. Encoder switching invalidates
+prompt embeddings while preserving the other loaded stages. Pretrained numerical
+agreement and image quality remain unverified.
+
+With `BUILD_TESTING=ON`, `din_flux2_qwen3_adapter_test` checks backend selection
+and CUDA output conversion. `din_flux2_qwen3_integration_test <model-root>` checks
+the Flux2 tokenizer, imported encoder, stream handling, finite/nonzero output,
+repeated calls and invalid-token recovery. Set `DIN_FLUX2_QWEN3_TEST_MODEL_ROOT`
+at configure time to register the latter with CTest. Encoder-specific tests run
+in `trt_cudnn_debug`.
+
 ## Build and run
 
 ```powershell

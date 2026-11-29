@@ -8,6 +8,21 @@
 
 #include "cu_helper.h"
 #include "cuda_kernels.h"
+#include <cuda_bf16.h>
+
+__global__ void flux_bf16_to_float(const __nv_bfloat16* input, float* output, size_t count)
+{
+    const size_t i = size_t(blockIdx.x) * blockDim.x + threadIdx.x;
+    if (i < count) output[i] = __bfloat162float(input[i]);
+}
+
+void launch_flux_bf16_to_float(cudaStream_t stream, const void* input, float* output, size_t count)
+{
+    flux_bf16_to_float<<<static_cast<unsigned int>((count + 255) / 256),256,0,stream>>>(
+        static_cast<const __nv_bfloat16*>(input), output, count);
+    const auto status = cudaGetLastError();
+    if (status != cudaSuccess) throw std::runtime_error(cudaGetErrorString(status));
+}
 
 namespace
 {

@@ -256,7 +256,11 @@ int Studio(const Flux2Config& initial, bool smoke, bool auto_generate, bool exit
     int streaming_mode = 0;  // Auto / Manual / Off; independent of session configuration.
     int budget = 50;
     int count = static_cast<int>(config.num_images);
-    int encoder = config.text_encoder.variant == Flux2TextEncoder::Qwen3_4B ? 0 : 1;
+    int encoder = config.text_encoder.variant == Flux2TextEncoder::Qwen3_4BFp8Cudnn
+                      ? 2
+                      : config.text_encoder.variant == Flux2TextEncoder::Qwen3_4B
+                      ? 0
+                      : 1;
     int decoder = config.vae.small_decoder ? 1 : 0;
     int precision = config.transformer.precision == "bf16" ? 0 : config.transformer.precision == "fp16" ? 1 : config.transformer.precision == "fp8" ? 2 : 3;
     const char* precisions[] = {"bf16", "fp16", "fp8", "nvfp4"};
@@ -313,6 +317,9 @@ int Studio(const Flux2Config& initial, bool smoke, bool auto_generate, bool exit
         ImGui::TextUnformatted("Prompt");
         ImGui::InputTextMultiline("##prompt", prompt.data(), prompt.size(), ImVec2(-1, 100));
         ImGui::RadioButton("Qwen3-4B", &encoder, 0);
+#if defined(DIN_FLUX2_QWEN3_FP8)
+        ImGui::RadioButton("Qwen3-4B FP8 cuDNN (experimental)", &encoder, 2);
+#endif
         const bool translator_exists =
             model[0] && std::filesystem::is_regular_file(std::filesystem::u8path(model.data()) /
                                                          "text_encoder_translator/model.onnx");
@@ -402,7 +409,11 @@ int Studio(const Flux2Config& initial, bool smoke, bool auto_generate, bool exit
             const auto context_root =
                 (cache_changed ? std::filesystem::u8path(cache.data()) / "ep_context" : initial.text_encoder.ep_context_dir) /
                 cache_namespace;
-            config.text_encoder.variant = encoder == 0 ? Flux2TextEncoder::Qwen3_4B : Flux2TextEncoder::Qwen3_06BTranslator;
+            config.text_encoder.variant = encoder == 2
+                                              ? Flux2TextEncoder::Qwen3_4BFp8Cudnn
+                                              : encoder == 0
+                                              ? Flux2TextEncoder::Qwen3_4B
+                                              : Flux2TextEncoder::Qwen3_06BTranslator;
             config.transformer.precision = precisions[precision];
             config.vae.small_decoder = decoder == 1;
             config.num_images = static_cast<unsigned int>(count);
@@ -511,7 +522,8 @@ int main(int argc, char** argv)
         args.add_argument("--ep-context-dir")
             .default_value(std::string(reinterpret_cast<const char*>(context_cache_utf8.c_str())));
         args.add_argument("--prompt").default_value(std::string(DEFAULT_PROMPT));
-        args.add_argument("--encoder").default_value(std::string("auto")).choices("auto", "4b", "translator");
+        args.add_argument("--encoder").default_value(std::string("auto")).choices(
+            "auto", "4b", "translator", "fp8-cudnn");
         args.add_argument("--decoder").default_value(std::string("full")).choices("full", "small");
         args.add_argument("--precision").default_value(std::string("bf16")).choices("bf16", "fp16", "fp8", "nvfp4");
         args.add_argument("--width").default_value(1024).scan<'i', int>();
@@ -542,7 +554,11 @@ int main(int argc, char** argv)
             encoder == "translator" ||
             (encoder == "auto" && !model_root.empty() &&
              std::filesystem::is_regular_file(model_root / "text_encoder_translator/model.onnx"));
-        config.text_encoder.variant = translator ? Flux2TextEncoder::Qwen3_06BTranslator : Flux2TextEncoder::Qwen3_4B;
+        config.text_encoder.variant = encoder == "fp8-cudnn"
+                                          ? Flux2TextEncoder::Qwen3_4BFp8Cudnn
+                                          : translator
+                                          ? Flux2TextEncoder::Qwen3_06BTranslator
+                                          : Flux2TextEncoder::Qwen3_4B;
         config.transformer.initial_weight_streaming_budget = "-1";
         ConfigureFlux2Models(config, model_root, config.text_encoder.ep_cache_dir, config.text_encoder.ep_context_dir);
         if (!glfwInit())

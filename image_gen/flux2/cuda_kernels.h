@@ -8,6 +8,8 @@
 #include <cstddef>
 #include <cstdint>
 
+void launch_flux_bf16_to_float(cudaStream_t stream, const void* input, float* output, size_t count);
+
 void launch_flux_euler_kernel(cudaStream_t stream, float t_curr, float t_next, size_t total_elements,
                               float* hidden_states, const float* transformer_output);
 

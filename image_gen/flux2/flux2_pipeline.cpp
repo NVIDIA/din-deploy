@@ -86,6 +86,16 @@ void ValidateFlux2Config(const Flux2Config& config)
 {
     if (!IsFlux2ResolutionValid(config.width, config.height))
         throw std::invalid_argument("Resolution must be a multiple of 16 from 32x32 through 3840x2160");
+    if (config.text_encoder.variant == Flux2TextEncoder::Qwen3_4BFp8Cudnn)
+    {
+#if !defined(DIN_FLUX2_QWEN3_FP8)
+        throw std::invalid_argument(
+            "Experimental Qwen3 FP8 requires DIN_FLUX2_EXPERIMENTAL_QWEN3_FP8=ON at build time");
+#endif
+        if (config.processing != Flux2ProcessingBackend::Cuda || config.provider != Flux2ExecutionProvider::TrtRtx)
+            throw std::invalid_argument(
+                "Experimental Qwen3 FP8 requires CUDA processing and TensorRT RTX for diffusion");
+    }
     if (!IsFlux2BackendAvailable(config.processing))
         throw std::invalid_argument("Selected processing backend was not built");
     if (config.provider == Flux2ExecutionProvider::Cpu && config.processing != Flux2ProcessingBackend::Cpu)
