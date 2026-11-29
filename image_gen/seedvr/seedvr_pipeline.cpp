@@ -284,7 +284,7 @@ public:
             config_.transformer_precision != "fp8" && config_.transformer_precision != "fp8_wo" &&
             config_.transformer_precision != "nvfp4")
             throw std::invalid_argument("Invalid transformer precision");
-        if (video && config_.transformer_precision == "fp8_wo")
+        if (video && (config_.transformer_precision == "fp8_wo" || config_.transformer_precision == "fp8"))
             throw std::invalid_argument("Video DiT supports BF16, FP16, FP8, or NVFP4");
         ValidateVaeTiling(config_.vae_encoder_tile_size, config_.vae_encoder_overlap);
         ValidateVaeTiling(config_.vae_decoder_tile_size, config_.vae_decoder_overlap);

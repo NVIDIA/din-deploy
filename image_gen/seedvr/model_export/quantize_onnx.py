@@ -7,11 +7,17 @@ FP8 is weight-only, with unit weight scales and unchanged activations.
 NVFP4 preserves checkpoint weight
 scales and uses a unit global activation scale when none is saved.
 Nonlinear parameters, biases, VAE models, and conditioning remain unchanged.
+
+The fp8_mixed/fp8 modes accept a mixed FP8/high-precision checkpoint
+and its own BF16 reference export. Only checkpoint FP8 linear weights are
+restored. fp8 additionally applies calibrated activation Q/DQ to
+16-aligned layers, retaining high-precision compute everywhere else.
 """
 from __future__ import annotations
 
 import argparse
 import json
+import math
 import shutil
 import tempfile
 from collections import Counter
@@ -88,7 +94,9 @@ def select_weights(model, checkpoint, quant):
                 selected.add(key.removesuffix(".comfy_quant") + ".weight")
     else:
         selected = {k for k in keys if k.endswith(".weight") and
-                    len(checkpoint.get_slice(k).get_shape()) == 2}
+                    len(checkpoint.get_slice(k).get_shape()) == 2 and
+                    (quant not in ("fp8_mixed", "fp8_compute") or
+                     checkpoint.get_slice(k).get_dtype() == "F8_E4M3")}
     if not selected:
         raise ValueError("Checkpoint contains no quantizable linear weights")
     initializers = {x.name: x for x in model.graph.initializer}
@@ -99,7 +107,7 @@ def select_weights(model, checkpoint, quant):
             raise ValueError(f"Missing named ONNX weight {name}; use export_seedvr.py's DiT export")
         initializer = initializers[name]
         shape = list(checkpoint.get_slice(key).get_shape())
-        expected_dtype = "F8_E4M3" if quant == "fp8" else "U8"
+        expected_dtype = "U8" if quant == "nvfp4" else "F8_E4M3"
         if checkpoint.get_slice(key).get_dtype() != expected_dtype:
             raise ValueError(f"Wrong checkpoint dtype for {key}, expected {expected_dtype}")
         if quant == "nvfp4":
@@ -124,7 +132,7 @@ def select_weights(model, checkpoint, quant):
     return mapping, uses
 
 
-def rewrite(model, checkpoint, quant, writer, input_path):
+def rewrite(model, checkpoint, quant, writer, input_path, activation_scales=None):
     if not any(o.domain in ("", "ai.onnx") and o.version >= 23 for o in model.opset_import):
         raise ValueError("Requires an ONNX opset >= 23 export")
     if any(x.name.startswith(PREFIX) for x in model.graph.initializer):
@@ -133,6 +141,24 @@ def rewrite(model, checkpoint, quant, writer, input_path):
            for n in model.graph.node for a in n.attribute):
         raise ValueError("Nested graphs are unsupported")
     mapping, uses = select_weights(model, checkpoint, quant)
+    compute_weights, skipped = {}, {}
+    if quant == "fp8_compute":
+        if activation_scales is None:
+            raise ValueError("FP8 compute requires --activation-scales")
+        for name, key in mapping.items():
+            layer = key.removesuffix(".weight")
+            if layer not in activation_scales:
+                skipped[layer] = "no activation scale"
+                continue
+            value = activation_scales[layer]
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value <= 0:
+                raise ValueError(f"Invalid activation scale for {layer}: {value}")
+            if any(dim % 16 for dim in checkpoint.get_slice(key).get_shape()):
+                skipped[layer] = "weight dimensions are not multiples of 16"
+                continue
+            compute_weights[name] = float(value)
+        if not compute_weights:
+            raise ValueError("No checkpoint FP8 weights are eligible for calibrated FP8 compute")
     originals = {x.name: x for x in model.graph.initializer}
     new_initializers, weight_nodes = [], []
 
@@ -149,10 +175,14 @@ def rewrite(model, checkpoint, quant, writer, input_path):
         original = originals[name]
         dtype = original.data_type
         weight = checkpoint.get_tensor(key)
-        if quant == "fp8":
+        if quant != "nvfp4":
             new_initializers.append(writer.write(tensor_proto(p + ".packed", weight)))
-            scale = constant(p + ".scale", 1.0, DTYPES[dtype])
-            node(weight_nodes, "DequantizeLinear", [p + ".packed", scale], name)
+            if name in compute_weights:
+                scale = constant(p + ".scale", 1.0)
+                node(weight_nodes, "DequantizeLinear", [p + ".packed", scale], name, output_dtype=dtype)
+            else:
+                scale = constant(p + ".scale", 1.0, DTYPES[dtype])
+                node(weight_nodes, "DequantizeLinear", [p + ".packed", scale], name)
         else:
             from comfy_kitchen.float_utils import from_blocked, swap_nibbles
             rows, cols = original.dims
@@ -179,6 +209,16 @@ def rewrite(model, checkpoint, quant, writer, input_path):
 
     rewritten = list(weight_nodes)
     for index, original_node in enumerate(model.graph.node):
+        if (quant == "fp8_compute" and original_node.op_type == "Gemm" and
+                original_node.input[1] in compute_weights):
+            weight_name = original_node.input[1]
+            p = PREFIX + f"activation.{index}"
+            dtype = originals[weight_name].data_type
+            scale = constant(p + ".scale", compute_weights[weight_name])
+            new_initializers.append(tensor_proto(p + ".zero", torch.tensor(0.0, dtype=torch.float8_e4m3fn)))
+            q = node(rewritten, "QuantizeLinear", [original_node.input[0], scale, p + ".zero"], p + ".q")
+            dq = node(rewritten, "DequantizeLinear", [q, scale, p + ".zero"], p + ".dq", output_dtype=dtype)
+            original_node.input[0] = dq
         if quant == "nvfp4" and original_node.op_type == "Gemm" and original_node.input[1] in mapping:
             weight_name = original_node.input[1]
             p = PREFIX + f"activation.{index}"
@@ -215,10 +255,17 @@ def rewrite(model, checkpoint, quant, writer, input_path):
     model.graph.node.extend(rewritten)
     if quant == "nvfp4" and not any(o.domain == "trt" for o in model.opset_import):
         model.opset_import.append(helper.make_opsetid("trt", 1))
-    return {"quant": quant, "weights": len(mapping), "linear_calls": sum(uses.values())}
+    stats = {"quant": quant, "weights": len(mapping), "linear_calls": sum(uses.values())}
+    if quant == "fp8_compute":
+        stats.update(fp8_compute_weights=len(compute_weights),
+                     fp8_compute_calls=sum(uses[name] for name in compute_weights),
+                     skipped=skipped,
+                     unused_activation_scales=sorted(set(activation_scales) -
+                                                     {key.removesuffix(".weight") for key in mapping.values()}))
+    return stats
 
 
-def convert(input_path: Path, output_path: Path, checkpoint_path: Path, quant: str):
+def convert(input_path: Path, output_path: Path, checkpoint_path: Path, quant: str, activation_scales=None):
     input_path, output_path = input_path.resolve(), output_path.resolve()
     data_path = output_path.with_name(output_path.name + ".data")
     if input_path == output_path or output_path.exists() or data_path.exists():
@@ -234,7 +281,7 @@ def convert(input_path: Path, output_path: Path, checkpoint_path: Path, quant: s
         stage = Path(temporary)
         with safe_open(checkpoint_path, framework="pt", device="cpu") as checkpoint:
             with (stage / data_path.name).open("wb") as stream:
-                stats = rewrite(model, checkpoint, quant, Writer(stream, data_path.name), input_path)
+                stats = rewrite(model, checkpoint, quant, Writer(stream, data_path.name), input_path, activation_scales)
         onnx.save_model(model, stage / output_path.name)
         onnx.checker.check_model(str(stage / output_path.name))
         shutil.move(stage / data_path.name, data_path)
@@ -248,24 +295,41 @@ def main():
                         help="Unquantized FP16/BF16 image or video DiT; default: models/SeedVR2-3B-onnx/seedvr2_3b_fp16_dit.onnx")
     parser.add_argument("--output", type=Path,
                         help="Default: seedvr2_3b_<quant>_dit.onnx for images or seedvr2_video_<quant>_dit.onnx for video; writes <filename>.data alongside it")
-    parser.add_argument("--quant", choices=FILES, required=True)
+    parser.add_argument("--quant", choices=(*FILES, "fp8_mixed", "fp8"), required=True)
     parser.add_argument("--checkpoint", type=Path, help="Local safetensors; otherwise use the global HF cache")
+    parser.add_argument("--activation-scales", type=Path,
+                        help="Layer-name to positive activation-scale JSON; required for fp8")
     parser.add_argument("--revision", default=REVISION, help="Comfy-Org/SeedVR2 revision for download")
     args = parser.parse_args()
+    if args.quant in ("fp8_mixed", "fp8") and args.checkpoint is None:
+        parser.error("Mixed FP8 modes require --checkpoint and a reference exported from that checkpoint")
+    if args.quant == "fp8" and args.activation_scales is None:
+        parser.error("fp8 requires --activation-scales")
+    if args.activation_scales is not None and args.quant != "fp8":
+        parser.error("--activation-scales is only used with --quant fp8")
+    activation_scales = json.loads(args.activation_scales.read_text()) if args.activation_scales else None
+    if activation_scales is not None and not isinstance(activation_scales, dict):
+        parser.error("Activation scales must be a JSON object")
     if args.output is None:
         source = onnx.load(args.input, load_external_data=False)
         latent = next(value for value in source.graph.input if value.name == "latent")
         dimensions = latent.type.tensor_type.shape.dim
         video = len(dimensions) == 5 and (bool(dimensions[2].dim_param) or dimensions[2].dim_value > 1)
-        prefix = "seedvr2_video" if video else "seedvr2_3b"
+        prefix = "seedvr2_video" if video else ("seedvr2_7b" if "7b" in args.input.stem else "seedvr2_3b")
         args.output = args.input.parent / f"{prefix}_{args.quant}_dit.onnx"
     checkpoint = args.checkpoint
     if checkpoint is None:
         from huggingface_hub import hf_hub_download
         checkpoint = Path(hf_hub_download(REPO, "diffusion_models/" + FILES[args.quant], revision=args.revision))
-    stats = convert(args.input, args.output, checkpoint, "fp8" if args.quant == "fp8_wo" else args.quant)
+    mode = {"fp8_wo": "fp8", "fp8": "fp8_compute"}.get(args.quant, args.quant)
+    stats = convert(args.input, args.output, checkpoint, mode,
+                    activation_scales)
     stats["quant"] = args.quant
-    print(json.dumps({**stats, "output": str(args.output), "checkpoint": str(checkpoint)}, indent=2))
+    report = {**stats, "output": str(args.output), "checkpoint": str(checkpoint),
+              "input": str(args.input),
+              "activation_scales": str(args.activation_scales) if args.activation_scales else None}
+    args.output.with_suffix(".report.json").write_text(json.dumps(report, indent=2))
+    print(json.dumps(report, indent=2))
 
 
 if __name__ == "__main__":
