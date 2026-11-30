@@ -496,6 +496,9 @@ static void initialize_dx_state(DxPipelineState& state, const Flux2Config& confi
         graphics_ep_options.emplace_back("nv_max_shared_mem_size",
                                          std::to_string(shared_memory_info.max_shared_memory_bytes));
         graphics_ep_options.emplace_back("nv_length_aux_stream_array", "0");
+        // TensorRT-RTX's synchronous allocator avoids async allocation failures in CiG/RTX Spark.
+        // https://docs.nvidia.com/deeplearning/tensorrt-rtx/latest/getting-started/release-notes-1/1.7.html#known-issues
+        graphics_ep_options.emplace_back("nv_use_sync_gpu_allocator", "1");
     }
 
     state.model_profile.enable_cuda_graph = !state.use_cig;
