@@ -234,6 +234,9 @@ Result Generate(const Song& song, const Config& config)
         written = end;
     }
 
+    // Drop the frame that only makes the transformer length even.
+    result.samples.resize(static_cast<size_t>(song.seconds) * result.sample_rate * kAudioChannels);
+
     // Upstream normalizes the peak to -1 dB.
     float peak = 0;
     for (const float value : result.samples)
