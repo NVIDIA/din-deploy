@@ -35,9 +35,13 @@ int main(int argc, char** argv)
         config.window_seconds = parser.get<float>("--window");
         config.steps = parser.get<int>("--steps");
         config.seed = parser.get<uint64_t>("--seed");
-        auto recording = zuna::LoadRecording(parser.get<std::string>("eeg"));
+        const std::filesystem::path input = parser.get<std::string>("eeg"),
+                                    output = parser.get<std::string>("--output");
+        if (std::filesystem::exists(output) && std::filesystem::equivalent(input, output))
+            throw std::invalid_argument("--output must not be the input recording");
+        auto recording = zuna::LoadRecording(input);
         const auto timing = zuna::Repair(recording, parser.get<std::vector<std::string>>("--repair"), config);
-        zuna::SaveRecording(parser.get<std::string>("--output"), recording);
+        zuna::SaveRecording(output, recording);
         std::cerr << "Loaded in " << timing.load_seconds << " s, repaired " << timing.windows << " windows in "
                   << timing.process_seconds << " s\n";
         return 0;

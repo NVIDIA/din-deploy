@@ -165,10 +165,7 @@ Recording LoadRecording(const std::filesystem::path& path)
 
 void SaveRecording(const std::filesystem::path& path, const Recording& recording)
 {
-    // Replace the destination only after a complete write; it may be the input recording.
-    auto partial = path;
-    partial += ".partial";
-    std::ofstream file(partial);
+    std::ofstream file(path);
     file.precision(9);
     const auto write_row = [&](auto value)
     {
@@ -195,8 +192,7 @@ void SaveRecording(const std::filesystem::path& path, const Recording& recording
             });
     file.close();
     if (!file)
-        throw std::runtime_error("Cannot write EEG recording: " + partial.string());
-    std::filesystem::rename(partial, path);
+        throw std::runtime_error("Cannot write EEG recording: " + path.string());
 }
 
 Timing Repair(Recording& recording, const std::vector<std::string>& channels, const Config& config)

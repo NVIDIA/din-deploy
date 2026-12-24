@@ -35,8 +35,6 @@ def main():
     parser.add_argument("--dtype", choices=DTYPES, default="fp32")
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
-    # Written again last, so an interrupted export has no metadata and does not load.
-    (args.output / "metadata.json").unlink(missing_ok=True)
     model, config = load_model(DTYPES[args.dtype])
 
     count, features = 96, config["input_dim"]
@@ -52,6 +50,8 @@ def main():
             ({1: tokens}, {1: tokens}, {0: tokens}, None),
         ),
     }
+    # Written again last, so an interrupted export has no metadata and does not load.
+    (args.output / "metadata.json").unlink(missing_ok=True)
     for name, (module, inputs, dynamic_shapes) in exports.items():
         path = args.output / f"{name}.onnx"
         with torch.inference_mode():
