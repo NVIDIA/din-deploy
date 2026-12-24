@@ -23,4 +23,7 @@ struct Audio
 // Decode to mono floats at the requested sample rate.
 Audio LoadAudio(const std::filesystem::path& path, int target_rate);
 
+// Write interleaved float samples as a 32-bit float WAV file.
+void SaveWav(const std::filesystem::path& path, const std::vector<float>& samples, int channels, int sample_rate);
+
 }  // namespace din::io

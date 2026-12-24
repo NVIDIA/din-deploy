@@ -53,6 +53,12 @@ sam2 = [
     "av",
     "sam-2 @ git+https://github.com/facebookresearch/sam2.git@2b90b9f5ceec907a1c18123530e92e794ad901a4",
 ]
+ace-step = [
+    "diffusers",
+    "einops",
+    "transformers>=4.57,<4.58",
+    "vector-quantize-pytorch",
+]
 quantization = [
     "nvidia-modelopt",
 ]
