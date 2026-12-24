@@ -57,6 +57,7 @@ For components supplied through an SDK or binary package, the corresponding vend
 - `nemo_toolkit[asr]`: Apache-2.0
 - `numba>=0.59`: BSD-2-Clause
 - `numpy`: BSD-3-Clause
+- `mne`: BSD-3-Clause
 - `nvidia-modelopt`: Apache-2.0
 - `onnx`: Apache-2.0
 - `onnxruntime`: MIT
@@ -77,6 +78,7 @@ For components supplied through an SDK or binary package, the corresponding vend
 - `tqdm`: MIT and MPL-2.0
 - `transformers`: Apache-2.0
 - `wheel`: MIT
+- `zuna`: Apache-2.0
 
 ## Model/Artifact
 
@@ -92,6 +94,7 @@ For components supplied through an SDK or binary package, the corresponding vend
 - `nvidia/nemotron-3.5-asr-streaming-0.6b`: [OpenMDW-1.1](https://openmdw.ai/license/)
 - `nvidia/parakeet-tdt-0.6b-v3`: [CC-BY-4.0](https://creativecommons.org/licenses/by/4.0/)
 - `onnxmodelzoo/resnet18_Opset18_timm`: Apache-2.0
+- `Zyphra/ZUNA1.1`: Apache-2.0; model artifacts are not included.
 - `openai/whisper-tiny`: Apache-2.0
 - `openai/whisper-base`: Apache-2.0
 - `openai/whisper-large-v3`: Apache-2.0
