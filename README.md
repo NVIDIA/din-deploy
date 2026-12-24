@@ -28,6 +28,12 @@ DIN Deploy is a collection of practical samples for exporting and running local 
 |-----------|-----------------------------------------------------------------------------------------------------------------------------------------|-------------------------------|
 | Meta Sam2 | `facebook/sam2.1-hiera-tiny`<br>`facebook/sam2.1-hiera-small`<br>`facebook/sam2.1-hiera-base-plus`<br>`facebook/sam2.1-hiera-large`<br> | [Sam2](vision/sam2/README.md) |
 
+### EEG
+
+| Model | Hugging Face ID | Docs |
+| --- | --- | --- |
+| ZUNA 1.1 | `Zyphra/ZUNA1.1` | [ZUNA](eeg/zuna/README.md) |
+
 ## Performance benchmarks
 
 Results measured on a DGX Spark using CPU EP vs TensorRT RTX EP. Audio throughput is shown as multiples of real time (higher is faster).
