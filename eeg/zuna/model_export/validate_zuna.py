@@ -14,7 +14,7 @@ from export_zuna import load_model
 
 def prepare(path, hide, start, seconds, meta):
     raw = mne.io.read_raw(path, preload=True, verbose="ERROR").pick("eeg")
-    if round(raw.info["sfreq"]) != meta["sample_rate"]:
+    if raw.info["sfreq"] != meta["sample_rate"]:
         raw.resample(meta["sample_rate"], verbose="ERROR")
     size = meta["samples_per_token"]
     times = int(seconds * meta["sample_rate"]) // size
@@ -92,7 +92,8 @@ def main():
     for name, index in zip(args.hide, hidden, strict=True):
         zuna, baseline = (np.corrcoef(signal[index], truth[index])[0, 1] for signal in (rebuilt, spline))
         print(f"{name}: correlation with the hidden signal {zuna:.3f} (spline interpolation {baseline:.3f})")
-    if error > args.tolerance:
+    # Written so that a NaN error also fails.
+    if not error <= args.tolerance:
         raise SystemExit("FAILED")
 
 

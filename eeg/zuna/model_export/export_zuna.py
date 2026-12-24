@@ -3,6 +3,7 @@
 
 import argparse
 import json
+import uuid
 from pathlib import Path
 
 import onnx
@@ -34,6 +35,8 @@ def main():
     parser.add_argument("--dtype", choices=DTYPES, default="fp32")
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
+    # Written again last, so an interrupted export has no metadata and does not load.
+    (args.output / "metadata.json").unlink(missing_ok=True)
     model, config = load_model(DTYPES[args.dtype])
 
     count, features = 96, config["input_dim"]
@@ -67,10 +70,13 @@ def main():
 
     metadata = {
         "model_id": MODEL_ID,
+        "export_id": uuid.uuid4().hex,
         "dtype": args.dtype,
         "sample_rate": 256,
         "samples_per_token": features,
         "max_time_tokens": config["max_seqlen"],
+        # The encoder interleaves one register per token. Up to this count upstream's sliding window masks nothing.
+        "max_tokens": config["encoder_sliding_window"] // 2,
         "position_bins": 100,
         "position_limit_m": 0.12,
         "signal_scale": 10.0,

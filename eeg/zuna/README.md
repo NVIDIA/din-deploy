@@ -27,7 +27,7 @@ Validation was tested on the CPU with `TORCHDYNAMO_DISABLE=1`, which turns off `
 ## Run
 
 ```bash
-cmake --build build --target din_zuna_cli
+cmake --build out/build/<preset> --config Release --target din_zuna_cli
 python eeg/zuna/model_export/convert_eeg.py recording.fif recording.csv
 din_zuna_cli recording.csv --repair C4 F4 --output repaired.csv
 din_zuna_cli recording.csv --repair C4 --provider cpu --model-dir artifacts/zuna/onnx-fp32

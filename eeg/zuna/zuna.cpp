@@ -2,6 +2,7 @@
 #include "zuna.h"
 
 #include <algorithm>
+#include <charconv>
 #include <chrono>
 #include <cmath>
 #include <fstream>
@@ -146,9 +147,13 @@ Recording LoadRecording(const std::filesystem::path& path)
             throw std::runtime_error("EEG row " + std::to_string(row + 2) + " has the wrong number of columns");
         for (size_t channel = 0; channel < count; ++channel)
         {
-            const float value = std::stof(cells[channel]);
-            if (!std::isfinite(value))
-                throw std::runtime_error("EEG row " + std::to_string(row + 2) + " is not finite");
+            const auto& cell = cells[channel];
+            const char* const cell_end = cell.data() + cell.size();
+            float value = 0;
+            const auto [end, error] = std::from_chars(cell.data(), cell_end, value);
+            if (error != std::errc{} || end != cell_end || !std::isfinite(value))
+                throw std::runtime_error("EEG row " + std::to_string(row + 2) + ", channel " +
+                                         recording.channels[channel] + " is not a finite number");
             if (row < 3)
                 recording.positions[channel][row] = value;
             else
@@ -160,7 +165,10 @@ Recording LoadRecording(const std::filesystem::path& path)
 
 void SaveRecording(const std::filesystem::path& path, const Recording& recording)
 {
-    std::ofstream file(path);
+    // Replace the destination only after a complete write; it may be the input recording.
+    auto partial = path;
+    partial += ".partial";
+    std::ofstream file(partial);
     file.precision(9);
     const auto write_row = [&](auto value)
     {
@@ -185,8 +193,10 @@ void SaveRecording(const std::filesystem::path& path, const Recording& recording
             {
                 return recording.samples[channel][time];
             });
+    file.close();
     if (!file)
-        throw std::runtime_error("Cannot write EEG recording: " + path.string());
+        throw std::runtime_error("Cannot write EEG recording: " + partial.string());
+    std::filesystem::rename(partial, path);
 }
 
 Timing Repair(Recording& recording, const std::vector<std::string>& channels, const Config& config)
@@ -198,6 +208,7 @@ Timing Repair(Recording& recording, const std::vector<std::string>& channels, co
         throw std::runtime_error("Cannot read ZUNA metadata");
     const auto metadata = nlohmann::json::parse(file);
     const auto dtype = metadata.at("dtype").get<std::string>();
+    const auto export_id = metadata.at("export_id").get<std::string>();
     if (config.provider == "cpu" && dtype != "fp32")
         throw std::runtime_error("Use an FP32 ZUNA export with the CPU provider");
     if (config.steps < 1)
@@ -229,6 +240,10 @@ Timing Repair(Recording& recording, const std::vector<std::string>& channels, co
         throw std::invalid_argument("The window must hold 0.125 to 32 seconds of EEG");
     const size_t window = times * token_size;
     const size_t tokens = times * channel_count;
+    const auto max_tokens = metadata.at("max_tokens").get<size_t>();
+    if (tokens > max_tokens)
+        throw std::invalid_argument("The window has " + std::to_string(tokens) + " tokens, but ZUNA supports " +
+                                    std::to_string(max_tokens) + "; use a shorter --window");
 
     Ort::Env env{ORT_LOGGING_LEVEL_WARNING, "zuna"};
     if (config.provider == "trt-rtx")
@@ -241,7 +256,8 @@ Timing Repair(Recording& recording, const std::vector<std::string>& channels, co
         din::common::ModelProfile profile;
         // The window is fixed for the whole recording, so each engine is built for one shape.
         profile.min_shapes = profile.opt_shapes = profile.max_shapes = shapes;
-        profile.cache_subpath = "zuna_" + name + "_" + dtype + "_" + count;
+        // The export ID keeps contexts compiled from another export from being reused.
+        profile.cache_subpath = "zuna_" + name + "_" + dtype + "_" + count + "_" + export_id;
         return std::make_unique<OrtRunner>(env, (config.model_dir / (name + ".onnx")).string(), config.provider,
                                            config.ep_cache_dir.string(), context, profile, stream);
     };

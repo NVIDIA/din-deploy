@@ -19,7 +19,7 @@ def main():
     raw = mne.io.read_raw(args.input, preload=True, verbose="ERROR").pick("eeg")
     if args.montage:
         raw.set_montage(args.montage, match_case=False)
-    if round(raw.info["sfreq"]) != SAMPLE_RATE:
+    if raw.info["sfreq"] != SAMPLE_RATE:
         raw.resample(SAMPLE_RATE, verbose="ERROR")
     positions = np.array([channel["loc"][:3] for channel in raw.info["chs"]])
     if not np.isfinite(positions).all() or (positions == 0).all(1).any():
