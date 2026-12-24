@@ -12,6 +12,12 @@ DIN Deploy is a collection of practical samples for exporting and running local 
 | --- | --- | --- |
 | FLUX.2-klein-4B | `black-forest-labs/FLUX.2-klein-4b`<br>`black-forest-labs/FLUX.2-klein-4b-fp8`<br>`black-forest-labs/FLUX.2-klein-4b-nvfp4` | [Flux](image_gen/flux2/README.md) |
 
+### Music generation
+
+| Model | Hugging Face ID | Docs |
+| --- | --- | --- |
+| ACE-Step 1.5 Turbo | `ACE-Music/Ace-Step1.5` | [ACE-Step](audio_gen/ace_step/README.md) |
+
 ### Speech recognition
 
 | Model | Hugging Face ID | Docs |
