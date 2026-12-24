@@ -49,6 +49,7 @@ For components supplied through an SDK or binary package, the corresponding vend
 - `accelerate`: Apache-2.0
 - `datasets`: Apache-2.0
 - `diffusers`: Apache-2.0
+- `einops`: MIT
 - `huggingface_hub`: Apache-2.0
 - `jiwer`: Apache-2.0
 - `librosa>=0.10.2`: ISC
@@ -76,12 +77,14 @@ For components supplied through an SDK or binary package, the corresponding vend
 - `torchvision`: BSD-3-Clause
 - `tqdm`: MIT and MPL-2.0
 - `transformers`: Apache-2.0
+- `vector-quantize-pytorch`: MIT
 - `wheel`: MIT
 
 ## Model/Artifact
 
 - `nvidia/Nemotron-3-Diarization`: [OpenMDW 1.1](https://openmdw.ai/license/1-1/); model artifacts are not included.
 
+- `ACE-Music/Ace-Step1.5`: MIT; model artifacts are not included.
 - `black-forest-labs/FLUX.2-klein-4b`: Apache-2.0
 - `black-forest-labs/FLUX.2-klein-4b-fp8`: Apache-2.0
 - `black-forest-labs/FLUX.2-klein-4b-nvfp4`: Apache-2.0
